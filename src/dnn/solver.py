@@ -10,7 +10,7 @@ from collections.abc import Callable
 import torch
 import torch.nn as nn
 
-from bdnn import sample_paths
+from dnn import sample_paths
 
 
 @dataclass
@@ -162,7 +162,7 @@ class MLP(nn.Module):
 
 
 if __name__ == "__main__":
-    from bdnn import euro_call_payoff
+    from dnn import euro_call_payoff
 
     cfg = Config(
         d = 1, x0 = 100., strike = 100., r = 0.01, q = 0.03, sigma = 0.2, 

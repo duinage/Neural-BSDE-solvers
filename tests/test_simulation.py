@@ -1,6 +1,6 @@
 import torch
 
-from bdnn.simulation import sample_paths
+from dnn.simulation import sample_paths
 
 
 def test_sample_paths_shapes_and_initial_values():

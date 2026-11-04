@@ -1,6 +1,6 @@
 import torch
 
-from bdnn.payoffs import euro_call_payoff
+from dnn.payoffs import euro_call_payoff
 
 
 def test_euro_call_payoff_below_strike_is_zero():

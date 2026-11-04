@@ -5,10 +5,10 @@ import pytest
 import torch
 from torch import nn
 
-import bdnn.solver as solver_module
-from bdnn.payoffs import euro_call_payoff
-from bdnn.simulation import sample_paths
-from bdnn.solver import Config, NeuralNetwork, BackwardDeepNeuralNetworkSolver
+import dnn.solver as solver_module
+from dnn.payoffs import euro_call_payoff
+from dnn.simulation import sample_paths
+from dnn.solver import Config, NeuralNetwork, BackwardDeepNeuralNetworkSolver
 
 
 @pytest.fixture(autouse=True)
