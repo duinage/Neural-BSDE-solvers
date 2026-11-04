@@ -6,9 +6,14 @@ import torch
 from torch import nn
 
 import dnn.solver as solver_module
+from dnn.config import Config
+from dnn.nn import BackwardNeuralNetwork, ForwardNeuralNetwork
 from dnn.payoffs import euro_call_payoff
 from dnn.simulation import sample_paths
-from dnn.solver import Config, BackwardNeuralNetwork, BackwardDeepNeuralNetworkSolver
+from dnn.solver import (
+    BackwardDeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -75,16 +80,21 @@ def test_backward_network_uses_initial_and_intermediate_hedges(config):
     torch.testing.assert_close(actual, expected)
 
 
-def test_backward_variance_loss_reaches_all_subnetworks_and_initial_delta(config):
-    model = BackwardNeuralNetwork(config)
+@pytest.mark.parametrize("solver_class", [
+    BackwardDeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+])
+def test_loss_reaches_all_subnetworks_and_initial_parameters(config, solver_class):
+    solver = solver_class(config)
+    model = solver.nn_model_class(config)
     # Keep hidden ReLUs active so this checks connectivity, not random activation.
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.fill_(0.01)
     paths, increments = sample(config)
 
-    initial_values = model(paths, increments)
-    loss = ((initial_values - initial_values.mean()) ** 2).mean()
+    values = model(paths, increments)
+    loss = solver.loss_fn(values, paths)
     loss.backward()
 
     assert torch.isfinite(loss) and loss.item() > 0
@@ -92,17 +102,26 @@ def test_backward_variance_loss_reaches_all_subnetworks_and_initial_delta(config
         assert parameter.grad is not None
         assert torch.isfinite(parameter.grad).all()
     assert model._z0.grad.abs().sum().item() > 0
+    if isinstance(model, ForwardNeuralNetwork):
+        assert model.y0.grad.abs().sum().item() > 0
     for subnet in model._sub_nets:
         assert sum(p.grad.abs().sum().item() for p in subnet.parameters()) > 0
 
 
-def test_backward_training_updates_registered_subnetworks_and_initial_delta(config):
+@pytest.mark.parametrize("solver_class", [
+    BackwardDeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+])
+def test_training_updates_subnetworks_and_initial_parameters(config, solver_class):
+    solver = solver_class(config)
     torch.manual_seed(config.random_seed)
-    initial = BackwardNeuralNetwork(config)
+    initial = solver.nn_model_class(config)
 
-    trained = BackwardDeepNeuralNetworkSolver(config)._train_model()
+    trained = solver._train_model()
 
     assert not torch.equal(initial._z0, trained._z0)
+    if isinstance(initial, ForwardNeuralNetwork):
+        assert not torch.equal(initial.y0, trained.y0)
     for before, after in zip(initial._sub_nets, trained._sub_nets):
         assert any(
             not torch.equal(a, b)
@@ -147,9 +166,102 @@ def test_backward_evaluation_uses_new_samples_and_disables_gradients(config, mon
         torch.testing.assert_close(value, before[name], rtol=0, atol=0)
 
 
-def test_backward_solve_is_reproducible_for_same_seed(config):
-    first = BackwardDeepNeuralNetworkSolver(config).solve()
-    second = BackwardDeepNeuralNetworkSolver(config).solve()
+@pytest.mark.parametrize("solver_class", [
+    BackwardDeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+])
+def test_solve_is_reproducible_for_same_seed(config, solver_class):
+    first = solver_class(config).solve()
+    second = solver_class(config).solve()
 
     assert isinstance(first, float) and math.isfinite(first)
     assert first == second
+
+
+@pytest.mark.parametrize("n_steps", [1, 4])
+def test_forward_network_accumulates_interest_without_volatility(config, n_steps):
+    config = replace(config, sigma=0.0, r=0.1, n_time_steps=n_steps)
+    model = ForwardNeuralNetwork(config)
+    with torch.no_grad():
+        model.y0.fill_(7.0)
+    paths, increments = sample(config)
+
+    actual = model(paths, increments)
+
+    expected_terminal_value = 7.0 * (1 + config.r * config.dt) ** n_steps
+    assert actual.shape == (config.batch_size, 1)
+    torch.testing.assert_close(
+        actual, torch.full_like(actual, expected_terminal_value)
+    )
+
+
+def test_forward_network_uses_initial_and_intermediate_hedges(config):
+    config = replace(config, n_time_steps=2, r=0.1, batch_size=2)
+    model = ForwardNeuralNetwork(config)
+    constant_delta = nn.Linear(1, 1)
+    with torch.no_grad():
+        model.y0.fill_(10.0)
+        model._z0.fill_(0.25)
+        constant_delta.weight.zero_()
+        constant_delta.bias.fill_(0.5)
+    model._sub_nets = nn.ModuleList([constant_delta])
+    paths = torch.tensor([[[100.0], [110.0], [120.0]],
+                          [[100.0], [90.0], [80.0]]])
+    increments = torch.tensor([[[0.1], [0.2]], [[-0.1], [-0.2]]])
+
+    actual = model(paths, increments)
+
+    # First step: 11 and 10; second step: 11*1.05+2.2 and 10*1.05-1.8.
+    torch.testing.assert_close(actual, torch.tensor([[13.75], [8.7]]))
+
+
+def test_forward_loss_uses_terminal_payoff_and_configured_strike(config):
+    solver = ForwardDeepNeuralNetworkSolver(replace(config, strike=80.0))
+    paths = torch.tensor([[[100.0], [70.0]], [[100.0], [100.0]]])
+    terminal_values = torch.tensor([[3.0], [16.0]])
+
+    loss = solver.loss_fn(terminal_values, paths)
+
+    # Payoffs are 0 and 20, so the squared residuals are 9 and 16.
+    assert loss.ndim == 0
+    assert loss.item() == pytest.approx(12.5)
+
+
+def test_backward_loss_is_population_variance_and_shift_invariant(config):
+    solver = BackwardDeepNeuralNetworkSolver(config)
+    paths, _ = sample(config)
+    initial_values = torch.tensor([[1.0], [3.0]])
+
+    assert solver.loss_fn(initial_values, paths).item() == pytest.approx(1.0)
+    assert solver.loss_fn(initial_values + 10.0, paths).item() == pytest.approx(1.0)
+
+
+def test_forward_evaluation_returns_trained_initial_price(config):
+    solver = ForwardDeepNeuralNetworkSolver(config)
+    model = ForwardNeuralNetwork(config)
+    with torch.no_grad():
+        model.y0.fill_(7.25)
+    before = {name: value.clone() for name, value in model.state_dict().items()}
+
+    price = solver._eval_model(model)
+
+    assert isinstance(price, float)
+    assert price == 7.25
+    for name, value in model.state_dict().items():
+        torch.testing.assert_close(value, before[name], rtol=0, atol=0)
+
+
+def test_forward_evaluation_rejects_backward_model(config):
+    solver = ForwardDeepNeuralNetworkSolver(config)
+
+    with pytest.raises(TypeError, match="ForwardNeuralNetwork"):
+        solver._eval_model(BackwardNeuralNetwork(config))
+
+
+@pytest.mark.parametrize("solver_class", [
+    BackwardDeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+])
+def test_solver_rejects_invalid_config_type(solver_class):
+    with pytest.raises(TypeError, match="config type"):
+        solver_class(None)
