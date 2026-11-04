@@ -25,8 +25,9 @@ class Config:
     sigma: float
     n_time_steps: int
     batch_size: int
-    payoff_function: Callable[[],torch.Tensor]
+    payoff_function: Callable[[torch.Tensor, float],torch.Tensor]
     n_iterations: int = 500 # number of epochs for the NN
+    learning_rate: float = 0.01 # learning rate for optimizer
     random_seed: int = 2026
     display_log: bool = False
 
@@ -49,11 +50,11 @@ class DeepNeuralNetworkSolver(ABC):
         return self._eval_model(model)
     
     @abstractmethod
-    def _train_model(self) -> float:
+    def _train_model(self) -> NeuralNetwork:
         raise NotImplementedError
 
     @abstractmethod
-    def _eval_model(self) -> float:
+    def _eval_model(self, model: NeuralNetwork) -> float:
         raise NotImplementedError
 
 
@@ -68,7 +69,7 @@ class BackwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
         torch.manual_seed(self.cfg.random_seed)
 
         model = BackwardNeuralNetwork(self.cfg)
-        optimizer = torch.optim.Adam(model.parameters())
+        optimizer = torch.optim.Adam(model.parameters(), lr=self.cfg.learning_rate)
         loss_fn = lambda y: ((y - y.mean())**2).mean()
         model.train()
 
@@ -113,7 +114,7 @@ class ForwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
         torch.manual_seed(self.cfg.random_seed)
 
         model = ForwardNeuralNetwork(self.cfg)
-        optimizer = torch.optim.Adam(model.parameters())
+        optimizer = torch.optim.Adam(model.parameters(), lr=self.cfg.learning_rate)
         g = self.cfg.payoff_function
         model.train()
 
@@ -138,6 +139,9 @@ class ForwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
         return model
 
     def _eval_model(self, model: NeuralNetwork) -> float:
+        if not isinstance(model, ForwardNeuralNetwork):
+            raise TypeError("Expected a ForwardNeuralNetwork")
+    
         with torch.no_grad():
             y0 = model.y0.item()
             price = y0
@@ -159,7 +163,7 @@ class NeuralNetwork(nn.Module):
         self._z0 = nn.Parameter(torch.zeros(1, config.d))
 
 
-    def __getitem__(self, key: int) -> MLP:
+    def __getitem__(self, key: int) -> nn.Module:
         return self._sub_nets[key]
 
     def forward(self, X: torch.Tensor, dW: torch.Tensor) -> torch.Tensor:
@@ -186,7 +190,8 @@ class BackwardNeuralNetwork(NeuralNetwork):
 class ForwardNeuralNetwork(NeuralNetwork):
     def __init__(self, config, *args, **kwargs):
         super().__init__(config, *args, **kwargs)
-        self.y0 = nn.Parameter(torch.zeros(1, config.d))
+        # it is worth to mention that y0 as trainable parameter at low n_iterations output high error results
+        self.y0 = nn.Parameter(torch.ones(1, config.d))
 
     def forward(self, X: torch.Tensor, dW: torch.Tensor) -> torch.Tensor:
         y = self.y0
@@ -237,13 +242,19 @@ if __name__ == "__main__":
     cfg = Config(
         d = 1, x0 = 100., strike = 100., r = 0.01, q = 0.03, sigma = 0.2, 
         time_to_maturity = 1., n_time_steps = 100, batch_size = 1_000, 
-        payoff_function = euro_call_payoff, n_iterations=50, random_seed=2026
+        payoff_function = euro_call_payoff, n_iterations=500, learning_rate = 0.1,
+        random_seed=2026, display_log=True
     )
 
-    solver = BackwardDeepNeuralNetworkSolver(cfg)
-    result = solver.solve()
-    print("backward DNN: ", result)
+    bdnn_solver = BackwardDeepNeuralNetworkSolver(cfg)
+    bdnn_result = bdnn_solver.solve()
 
-    solver = ForwardDeepNeuralNetworkSolver(cfg)
-    result = solver.solve()
-    print("forward DNN: ", result)
+    fdnn_solver = ForwardDeepNeuralNetworkSolver(cfg)
+    fdnn_result = fdnn_solver.solve()
+
+    from dnn.utility import black_scholes_call
+    ref_value = black_scholes_call(x0=cfg.x0, strike=cfg.strike, r=cfg.r, q=cfg.q, sigma=cfg.sigma, maturity=cfg.time_to_maturity)
+    print(f"reference: {ref_value:.4f}")
+    print(f"backward DNN value: {bdnn_result:.4f}, rel.error: {abs(bdnn_result - ref_value) / abs(ref_value):.2%}")
+    print(f"forward DNN value: {fdnn_result:.4f}, rel.error: {abs(fdnn_result - ref_value) / abs(ref_value):.2%}")
+    print(f"{abs(bdnn_result - fdnn_result)=:.4f}")
