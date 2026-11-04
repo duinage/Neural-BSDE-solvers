@@ -4,6 +4,7 @@ The solver for BSDE via 'backward DNN' method.
 Author: Vadym Tunik
 Reference: https://doi.org/10.1080/14697688.2021.1881149
 """
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from collections.abc import Callable
 
@@ -27,44 +28,46 @@ class Config:
     payoff_function: Callable[[],torch.Tensor]
     n_iterations: int = 500 # number of epochs for the NN
     random_seed: int = 2026
+    display_log: bool = False
 
     @property
     def dt(self) -> float:
         return self.time_to_maturity / self.n_time_steps
 
 
-class BackwardDeepNeuralNetworkSolver(object):
-    """
-    BDNN method approximate for each time step separete Neural Network
-    """
+class DeepNeuralNetworkSolver(ABC):
 
-    def __init__(
-            self, config: Config, *args, **kwargs
-        ) -> None:
+    def __init__(self, config: Config, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
 
         if not isinstance(config, Config):
             raise ValueError("Incorrect config type.")
         self.cfg: Config = config
 
-        # self.device = (
-        #     torch.accelerator.current_accelerator().type if 
-        #     torch.accelerator.is_available() else "cpu"
-        # )
-        # print(f"Using {self.device} device")
-
     def solve(self) -> float:
-        """
-        Solve BSDE backward in time direction, estimating M initial values
-        using N-1 neural networks for delta approximation.
-        """
         model = self._train_model()
         return self._eval_model(model)
+    
+    @abstractmethod
+    def _train_model(self) -> float:
+        raise NotImplementedError
+
+    @abstractmethod
+    def _eval_model(self) -> float:
+        raise NotImplementedError
+
+
+class BackwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
+    """
+    Backward DNN method:
+    Solve BSDE backward in time direction, estimating M initial values
+    using N-1 neural networks for delta approximation.
+    """
 
     def _train_model(self):
         torch.manual_seed(self.cfg.random_seed)
 
-        model = NeuralNetwork(self.cfg)
+        model = BackwardNeuralNetwork(self.cfg)
         optimizer = torch.optim.Adam(model.parameters())
         loss_fn = lambda y: ((y - y.mean())**2).mean()
         model.train()
@@ -82,7 +85,8 @@ class BackwardDeepNeuralNetworkSolver(object):
             loss.backward()
             optimizer.step()
 
-            print(f"[{epoch+1}/{self.cfg.n_iterations}], loss: {loss:.4f}")
+            if self.cfg.display_log:
+                print(f"[{epoch+1}/{self.cfg.n_iterations}], loss: {loss:.4f}")
         return model
 
     def _eval_model(self, model: NeuralNetwork) -> float:
@@ -97,6 +101,48 @@ class BackwardDeepNeuralNetworkSolver(object):
             price = y0.mean().item()
         return price
 
+
+class ForwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
+    """
+    Forward DNN method:
+    Solve BSDE forward in time direction, estimating M initial values
+    using N-1 neural networks for delta approximation.
+    """
+
+    def _train_model(self):
+        torch.manual_seed(self.cfg.random_seed)
+
+        model = ForwardNeuralNetwork(self.cfg)
+        optimizer = torch.optim.Adam(model.parameters())
+        g = self.cfg.payoff_function
+        model.train()
+
+        for epoch in range(self.cfg.n_iterations):
+            X, dW = sample_paths(
+                x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
+                t2maturity=self.cfg.time_to_maturity, n_tsteps=self.cfg.n_time_steps,
+                batch_size=self.cfg.batch_size, random_seed=self.cfg.random_seed + epoch
+            )
+
+            payoff = g(X[:,-1,:], self.cfg.strike)
+            loss_fn = lambda y: ((y - payoff)**2).mean()
+
+            optimizer.zero_grad()
+            yN: torch.Tensor = model(X, dW)
+            loss: torch.Tensor = loss_fn(yN)
+            loss.backward()
+            optimizer.step()
+
+            if self.cfg.display_log:
+                print(f"[{epoch+1}/{self.cfg.n_iterations}], loss: {loss:.4f}")
+        return model
+
+    def _eval_model(self, model: NeuralNetwork) -> float:
+        with torch.no_grad():
+            y0 = model.y0.item()
+            price = y0
+        return price
+    
 
 class NeuralNetwork(nn.Module):
     """
@@ -117,6 +163,11 @@ class NeuralNetwork(nn.Module):
         return self._sub_nets[key]
 
     def forward(self, X: torch.Tensor, dW: torch.Tensor) -> torch.Tensor:
+        raise NotImplementedError
+
+
+class BackwardNeuralNetwork(NeuralNetwork):
+    def forward(self, X: torch.Tensor, dW: torch.Tensor) -> torch.Tensor:
         # terminal condition
         g = self.cfg.payoff_function
         y: torch.Tensor = g(X[:,-1,:], self.cfg.strike)
@@ -132,6 +183,25 @@ class NeuralNetwork(nn.Module):
         return y
 
 
+class ForwardNeuralNetwork(NeuralNetwork):
+    def __init__(self, config, *args, **kwargs):
+        super().__init__(config, *args, **kwargs)
+        self.y0 = nn.Parameter(torch.zeros(1, config.d))
+
+    def forward(self, X: torch.Tensor, dW: torch.Tensor) -> torch.Tensor:
+        y = self.y0
+
+        theta = self
+        coef = 1 + self.cfg.r * self.cfg.dt
+        for i in range(self.cfg.n_time_steps):
+            x_i = X[:,i,:]
+            z_i = self._z0.expand_as(x_i) if i == 0 else theta[i - 1](x_i)
+            Z_i = self.cfg.sigma * x_i * z_i
+            y =  coef * y + Z_i * dW[:,i,:]
+
+        return y
+
+    
 class MLP(nn.Module):
     """
     The Multi-Layer Perceptron (MLP).
@@ -166,11 +236,14 @@ if __name__ == "__main__":
 
     cfg = Config(
         d = 1, x0 = 100., strike = 100., r = 0.01, q = 0.03, sigma = 0.2, 
-        time_to_maturity = 1., n_time_steps = 100, batch_size = 100_000, 
-        payoff_function = euro_call_payoff, n_iterations=500, random_seed=2026
+        time_to_maturity = 1., n_time_steps = 100, batch_size = 1_000, 
+        payoff_function = euro_call_payoff, n_iterations=50, random_seed=2026
     )
 
     solver = BackwardDeepNeuralNetworkSolver(cfg)
     result = solver.solve()
+    print("backward DNN: ", result)
 
-    print(result)
+    solver = ForwardDeepNeuralNetworkSolver(cfg)
+    result = solver.solve()
+    print("forward DNN: ", result)

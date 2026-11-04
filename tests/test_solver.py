@@ -8,7 +8,7 @@ from torch import nn
 import dnn.solver as solver_module
 from dnn.payoffs import euro_call_payoff
 from dnn.simulation import sample_paths
-from dnn.solver import Config, NeuralNetwork, BackwardDeepNeuralNetworkSolver
+from dnn.solver import Config, BackwardNeuralNetwork, BackwardDeepNeuralNetworkSolver
 
 
 @pytest.fixture(autouse=True)
@@ -36,10 +36,10 @@ def sample(config):
 
 
 @pytest.mark.parametrize("n_steps", [1, 4])
-def test_forward_matches_deterministic_discounted_payoff(config, n_steps):
+def test_backward_network_matches_deterministic_discounted_payoff(config, n_steps):
     config = replace(config, sigma=0.0, r=0.1, q=0.0, n_time_steps=n_steps)
     paths, increments = sample(config)
-    model = NeuralNetwork(config)
+    model = BackwardNeuralNetwork(config)
 
     actual = model(paths, increments)
 
@@ -52,9 +52,9 @@ def test_forward_matches_deterministic_discounted_payoff(config, n_steps):
     torch.testing.assert_close(actual, torch.full_like(actual, expected_price))
 
 
-def test_forward_uses_initial_and_intermediate_hedges(config):
+def test_backward_network_uses_initial_and_intermediate_hedges(config):
     config = replace(config, n_time_steps=2, r=0.1, batch_size=2)
-    model = NeuralNetwork(config)
+    model = BackwardNeuralNetwork(config)
     # Prescribe known deltas to test the recursion independently of learning.
     constant_delta = nn.Linear(1, 1)
     with torch.no_grad():
@@ -75,8 +75,8 @@ def test_forward_uses_initial_and_intermediate_hedges(config):
     torch.testing.assert_close(actual, expected)
 
 
-def test_variance_loss_reaches_all_subnetworks_and_initial_delta(config):
-    model = NeuralNetwork(config)
+def test_backward_variance_loss_reaches_all_subnetworks_and_initial_delta(config):
+    model = BackwardNeuralNetwork(config)
     # Keep hidden ReLUs active so this checks connectivity, not random activation.
     with torch.no_grad():
         for parameter in model.parameters():
@@ -96,9 +96,9 @@ def test_variance_loss_reaches_all_subnetworks_and_initial_delta(config):
         assert sum(p.grad.abs().sum().item() for p in subnet.parameters()) > 0
 
 
-def test_training_updates_registered_subnetworks_and_initial_delta(config):
+def test_backward_training_updates_registered_subnetworks_and_initial_delta(config):
     torch.manual_seed(config.random_seed)
-    initial = NeuralNetwork(config)
+    initial = BackwardNeuralNetwork(config)
 
     trained = BackwardDeepNeuralNetworkSolver(config)._train_model()
 
@@ -111,7 +111,7 @@ def test_training_updates_registered_subnetworks_and_initial_delta(config):
     assert all(torch.isfinite(p).all() for p in trained.parameters())
 
 
-def test_evaluation_uses_new_samples_and_disables_gradients(config, monkeypatch):
+def test_backward_evaluation_uses_new_samples_and_disables_gradients(config, monkeypatch):
     sampled_increments = []
     evaluation_calls = []
 
@@ -147,7 +147,7 @@ def test_evaluation_uses_new_samples_and_disables_gradients(config, monkeypatch)
         torch.testing.assert_close(value, before[name], rtol=0, atol=0)
 
 
-def test_solve_is_reproducible_for_same_seed(config):
+def test_backward_solve_is_reproducible_for_same_seed(config):
     first = BackwardDeepNeuralNetworkSolver(config).solve()
     second = BackwardDeepNeuralNetworkSolver(config).solve()
 

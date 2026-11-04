@@ -1,5 +1,5 @@
 [project]
-name = "bdnn"
+name = "dnn"
 version = "0.0.0"
 description = "The solver for BSDE via 'backward DNN' method."
 authors = [
@@ -12,8 +12,6 @@ dependencies = [
     "torch (>=2.15.0,<3.0.0)",
     "matplotlib (>=3.11.2,<4.0.0)"
 ]
-
-
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
