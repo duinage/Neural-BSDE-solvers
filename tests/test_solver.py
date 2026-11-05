@@ -9,6 +9,7 @@ import dnn.solver as solver_module
 from dnn.config import Config
 from dnn.nn import BackwardNeuralNetwork, ForwardNeuralNetwork
 from dnn.payoffs import euro_call_payoff
+from dnn.result import Result
 from dnn.simulation import sample_paths
 from dnn.solver import (
     BackwardDeepNeuralNetworkSolver,
@@ -194,8 +195,13 @@ def test_solve_is_reproducible_for_same_seed(config, solver_class):
     first = solver_class(config).solve()
     second = solver_class(config).solve()
 
-    assert isinstance(first, float) and math.isfinite(first)
-    assert first == second
+    assert isinstance(first, Result) and math.isfinite(first.price)
+    assert first.price == second.price
+    assert first.selected_steps == second.selected_steps
+    # Wall-clock times differ even when the numerical experiment is identical.
+    assert [replace(record, elapsed_seconds=0) for record in first.history] == [
+        replace(record, elapsed_seconds=0) for record in second.history
+    ]
 
 
 @pytest.mark.parametrize("n_steps", [1, 4])
@@ -294,12 +300,22 @@ def test_solve_averages_best_periodic_checkpoint_prices(
 
     monkeypatch.setattr(solver, "_validate", controlled_validation)
 
-    price = solver.solve()
+    result = solver.solve(reference_price=10.0)
 
-    assert price == 8.0
+    assert result.price == 8.0
+    assert result.absolute_error == 2.0
+    assert result.relative_error == 0.2
+    assert result.selected_steps == (4, 6)
+    assert result.solver_name == solver_class.__name__
+    assert result.config == config
+    assert result.config is not config
+    assert result.history == tuple(solver.validation_history)
+    elapsed = [record.elapsed_seconds for record in result.history]
+    assert 0 <= elapsed[0] <= elapsed[1] <= elapsed[2] <= result.elapsed_seconds
+    assert all(math.isfinite(record.training_loss) for record in result.history)
     assert isinstance(solver.model, solver.nn_model_class)
-    assert [record["step"] for record in solver.validation_history] == [2, 4, 6]
-    assert [record["validation_loss"] for record in solver.validation_history] == [
+    assert [record.step for record in solver.validation_history] == [2, 4, 6]
+    assert [record.validation_loss for record in solver.validation_history] == [
         9.0, 1.0, 4.0
     ]
     for paths, increments in observed_batches:
@@ -313,14 +329,22 @@ def test_solve_averages_best_periodic_checkpoint_prices(
 ])
 def test_repeated_solve_resets_validation_history(config, solver_class):
     solver = solver_class(config)
-    first_price = solver.solve()
-    first_history = [record.copy() for record in solver.validation_history]
+    first = solver.solve()
+    first_history = first.history
 
-    second_price = solver.solve()
+    second = solver.solve()
 
-    assert second_price == first_price
-    assert solver.validation_history == first_history
+    assert second.price == first.price
+    assert first.history == first_history
+    assert first.history is not second.history
+    assert [replace(record, elapsed_seconds=0) for record in second.history] == [
+        replace(record, elapsed_seconds=0) for record in first_history
+    ]
     assert len(solver.validation_history) == 3
+    solver.validation_history.clear()
+    config.strike = 90.0
+    assert len(first.history) == len(second.history) == 3
+    assert first.config.strike == second.config.strike == 100.0
 
 
 @pytest.mark.parametrize("changes, message", [

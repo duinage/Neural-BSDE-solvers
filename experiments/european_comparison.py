@@ -1,4 +1,7 @@
 if __name__ == "__main__":
+    from datetime import datetime, timezone
+    from pathlib import Path
+
     from dnn import euro_call_payoff
     from dnn.config import Config
     from dnn.black_scholes import black_scholes_call
@@ -13,14 +16,23 @@ if __name__ == "__main__":
         random_seed=2026, display_log=True
     )
 
+    ref_value = black_scholes_call(x0=cfg.x0, strike=cfg.strike, r=cfg.r, q=cfg.q, sigma=cfg.sigma, maturity=cfg.time_to_maturity)
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    output_dir = Path(__file__).resolve().parents[1] / "results" / run_id
+
     bdnn_solver = BackwardDeepNeuralNetworkSolver(cfg)
-    bdnn_result = bdnn_solver.solve()
+    bdnn_result = bdnn_solver.solve(reference_price=ref_value)
+    bdnn_result.save(output_dir / "backward.json")
 
     fdnn_solver = ForwardDeepNeuralNetworkSolver(cfg)
-    fdnn_result = fdnn_solver.solve()
+    fdnn_result = fdnn_solver.solve(reference_price=ref_value)
+    fdnn_result.save(output_dir / "forward.json")
 
-    ref_value = black_scholes_call(x0=cfg.x0, strike=cfg.strike, r=cfg.r, q=cfg.q, sigma=cfg.sigma, maturity=cfg.time_to_maturity)
     print(f"reference: {ref_value:.4f}")
-    print(f"backward DNN value: {bdnn_result:.4f}, rel.error: {abs(bdnn_result - ref_value) / abs(ref_value):.2%}")
-    print(f"forward DNN value: {fdnn_result:.4f}, rel.error: {abs(fdnn_result - ref_value) / abs(ref_value):.2%}")
-    print(f"{abs(bdnn_result - fdnn_result)=:.4f}")
+    for label, result in [("backward", bdnn_result), ("forward", fdnn_result)]:
+        relative_error = result.relative_error
+        error_text = "undefined" if relative_error is None else f"{relative_error:.2%}"
+        print(f"{label} DNN value: {result.price:.4f}, rel.error: {error_text}, "
+              f"elapsed: {result.elapsed_seconds:.2f}s")
+    print(f"price difference: {abs(bdnn_result.price - fdnn_result.price):.4f}")
+    print(f"Results saved to {output_dir}")
