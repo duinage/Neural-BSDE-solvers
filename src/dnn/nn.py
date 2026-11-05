@@ -18,7 +18,9 @@ class NeuralNetwork(nn.Module):
             [MLP(config.d) for _ in range(config.n_time_steps - 1)]
         )
         # all paths start at the same fixed x0, so they should use the same z0
-        self._z0 = nn.Parameter(torch.zeros(1, config.d))
+        self._z0 = nn.Parameter(
+            torch.empty(1, config.d).uniform_(*config.z0_init_range)
+        )
 
 
     def __getitem__(self, key: int) -> nn.Module:
@@ -48,7 +50,9 @@ class ForwardNeuralNetwork(NeuralNetwork):
     def __init__(self, config, *args, **kwargs):
         super().__init__(config, *args, **kwargs)
         # it is worth to mention that y0 as trainable parameter at low n_iterations output high error results
-        self.y0 = nn.Parameter(torch.ones(1, config.d))
+        self.y0 = nn.Parameter(
+            torch.empty(1, config.d).uniform_(*config.y0_init_range)
+        )
 
     def forward(self, X: torch.Tensor, dW: torch.Tensor) -> torch.Tensor:
         y = self.y0

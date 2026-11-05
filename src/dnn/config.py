@@ -23,6 +23,13 @@ class Config:
     random_seed: int = 2026
     display_log: bool = False
 
+    y0_init_range: tuple[float, float] = (0.0, 10.0)
+    z0_init_range: tuple[float, float] = (0.0, 1.0)
+
+    validation_interval: int = 100
+    validation_batch_size: int = 5_000
+    n_best_checkpoints: int = 10
+
     def __post_init__(self) -> None:
         if self.d != 1:
             raise ValueError(
