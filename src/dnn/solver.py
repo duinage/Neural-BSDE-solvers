@@ -28,9 +28,23 @@ class DeepNeuralNetworkSolver(ABC):
             raise TypeError("Incorrect config type.")
         self.cfg: Config = config
 
+        self.validation_history: list[dict[str,float]] = []
+        self._X_valid: Tensor = torch.empty(0)
+        self._dW_valid: Tensor = torch.empty(0)
+
     def solve(self) -> float:
-        model = self._train_model()
-        return self._eval_model(model)
+        self.model = self._train_model()
+
+        count = self.cfg.n_best_checkpoints
+        if len(self.validation_history) < count:
+            raise ValueError("Not enough validation checkpoints.")
+
+        best = sorted(
+            self.validation_history,
+            key=lambda record: record["validation_loss"],
+        )[:count]
+
+        return sum(record["price"] for record in best) / count
     
     @abstractmethod
     def loss_fn(self, y: Tensor, X: Tensor) -> Tensor:
@@ -44,7 +58,9 @@ class DeepNeuralNetworkSolver(ABC):
         optimizer = torch.optim.Adam(model.parameters(), lr=self.cfg.learning_rate)
         model.train()
 
-        for step in range(self.cfg.n_iterations):
+        self.validation_history = []
+        self._set_valid_tensors()
+        for step in range(1, self.cfg.n_iterations+1):
             X, dW = sample_paths(
                 x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
                 t2maturity=self.cfg.time_to_maturity, n_tsteps=self.cfg.n_time_steps,
@@ -57,13 +73,48 @@ class DeepNeuralNetworkSolver(ABC):
             loss.backward()
             optimizer.step()
 
+            if step % self.cfg.validation_interval == 0:
+                validation_loss, price = self._validate(
+                    model, self._X_valid, self._dW_valid
+                )
+
+                self.validation_history.append({
+                    "step": step,
+                    "validation_loss": validation_loss,
+                    "price": price,
+                })
+
             if self.cfg.display_log:
-                print(f"[{step+1}/{self.cfg.n_iterations}], loss: {loss:.4f}")
+                print(f"[{step}/{self.cfg.n_iterations}], loss: {loss:.4f}")
         return model
 
-    @abstractmethod
-    def _eval_model(self, model: NeuralNetwork) -> float:
-        raise NotImplementedError
+    def _validate(
+        self,
+        model: NeuralNetwork,
+        X: Tensor,
+        dW: Tensor,
+    ) -> tuple[float, float]:
+        model.eval()
+
+        with torch.no_grad():
+            prediction = model(X, dW)
+            validation_loss = self.loss_fn(prediction, X).item()
+
+            if isinstance(model, ForwardNeuralNetwork):
+                price = model.y0.item()
+            else:
+                price = prediction.mean().item()
+
+        model.train()
+        return validation_loss, float(price)
+
+    def _set_valid_tensors(self) -> None:
+        self._X_valid, self._dW_valid = sample_paths(
+            x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
+            t2maturity=self.cfg.time_to_maturity, n_tsteps=self.cfg.n_time_steps,
+            batch_size=self.cfg.batch_size, 
+            random_seed=self.cfg.random_seed + self.cfg.n_iterations + 1
+        )
 
 
 
@@ -80,18 +131,6 @@ class BackwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
         del X # backward DNN objective function doesnt need X
         return ((y - y.mean())**2).mean()
 
-    def _eval_model(self, model: NeuralNetwork) -> float:
-        model.eval()
-        X_valid, dW_valid = sample_paths(
-            x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
-            t2maturity=self.cfg.time_to_maturity, n_tsteps=self.cfg.n_time_steps,
-            batch_size=self.cfg.batch_size, random_seed=self.cfg.random_seed + self.cfg.n_iterations
-        )
-        with torch.no_grad():
-            y0 = model(X_valid, dW_valid)
-            price = y0.mean().item()
-        return price
-
 
 class ForwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
     """
@@ -106,12 +145,3 @@ class ForwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
         g = self.cfg.payoff_function
         payoff = g(X[:,-1,:], self.cfg.strike)
         return ((y - payoff)**2).mean()
-
-    def _eval_model(self, model: NeuralNetwork) -> float:
-        if not isinstance(model, ForwardNeuralNetwork):
-            raise TypeError("Expected a ForwardNeuralNetwork")
-
-        # no need for 'no_grad'
-        # also y0 independent on sampled X, dW
-        y0 = model.y0.item()
-        return float(y0)

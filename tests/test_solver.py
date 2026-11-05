@@ -28,7 +28,8 @@ def config():
         d=1, x0=100.0, strike=100.0, time_to_maturity=1.0,
         r=0.03, q=0.02, sigma=0.2, n_time_steps=4,
         batch_size=32, payoff_function=euro_call_payoff,
-        n_iterations=3, random_seed=2026,
+        n_iterations=3, validation_interval=1, n_best_checkpoints=2,
+        random_seed=2026,
     )
 
 
@@ -130,7 +131,13 @@ def test_training_updates_subnetworks_and_initial_parameters(config, solver_clas
     assert all(torch.isfinite(p).all() for p in trained.parameters())
 
 
-def test_backward_evaluation_uses_new_samples_and_disables_gradients(config, monkeypatch):
+@pytest.mark.parametrize("solver_class", [
+    BackwardDeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+])
+def test_validation_uses_independent_samples_without_updates(
+    config, monkeypatch, solver_class
+):
     sampled_increments = []
     evaluation_calls = []
 
@@ -140,7 +147,7 @@ def test_backward_evaluation_uses_new_samples_and_disables_gradients(config, mon
         return paths, increments
 
     monkeypatch.setattr(solver_module, "sample_paths", record_sample)
-    solver = BackwardDeepNeuralNetworkSolver(config)
+    solver = solver_class(config)
     model = solver._train_model()
     before = {name: value.clone() for name, value in model.state_dict().items()}
 
@@ -149,11 +156,15 @@ def test_backward_evaluation_uses_new_samples_and_disables_gradients(config, mon
 
     handle = model.register_forward_hook(record_evaluation)
     try:
-        price = solver._eval_model(model)
+        validation_loss, price = solver._validate(
+            model, solver._X_valid, solver._dW_valid
+        )
     finally:
         handle.remove()
 
     assert len(sampled_increments) == config.n_iterations + 1
+    # Validation is sampled once, before all training batches.
+    torch.testing.assert_close(solver._dW_valid, sampled_increments[0])
     for i, increments in enumerate(sampled_increments):
         assert all(not torch.equal(increments, earlier)
                    for earlier in sampled_increments[:i])
@@ -161,7 +172,16 @@ def test_backward_evaluation_uses_new_samples_and_disables_gradients(config, mon
     training, grad_enabled, values = evaluation_calls[0]
     assert not training and not grad_enabled and not values.requires_grad
     assert isinstance(price, float) and math.isfinite(price)
-    assert price == values.mean().item()
+    expected_price = (
+        model.y0.item()
+        if isinstance(model, ForwardNeuralNetwork)
+        else values.mean().item()
+    )
+    assert price == expected_price
+    assert validation_loss == pytest.approx(
+        solver.loss_fn(values, solver._X_valid).item()
+    )
+    assert model.training  # Training resumes after validation.
     for name, value in model.state_dict().items():
         torch.testing.assert_close(value, before[name], rtol=0, atol=0)
 
@@ -236,26 +256,84 @@ def test_backward_loss_is_population_variance_and_shift_invariant(config):
     assert solver.loss_fn(initial_values + 10.0, paths).item() == pytest.approx(1.0)
 
 
-def test_forward_evaluation_returns_trained_initial_price(config):
+def test_forward_validation_returns_trained_initial_price(config):
     solver = ForwardDeepNeuralNetworkSolver(config)
     model = ForwardNeuralNetwork(config)
     with torch.no_grad():
         model.y0.fill_(7.25)
     before = {name: value.clone() for name, value in model.state_dict().items()}
 
-    price = solver._eval_model(model)
+    paths, increments = sample(config)
+    validation_loss, price = solver._validate(model, paths, increments)
 
     assert isinstance(price, float)
     assert price == 7.25
+    assert math.isfinite(validation_loss)
     for name, value in model.state_dict().items():
         torch.testing.assert_close(value, before[name], rtol=0, atol=0)
 
 
-def test_forward_evaluation_rejects_backward_model(config):
-    solver = ForwardDeepNeuralNetworkSolver(config)
+@pytest.mark.parametrize("solver_class", [
+    BackwardDeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+])
+def test_solve_averages_best_periodic_checkpoint_prices(
+    config, solver_class, monkeypatch
+):
+    config = replace(
+        config, n_iterations=7, validation_interval=2, n_best_checkpoints=2
+    )
+    solver = solver_class(config)
+    observed_batches = []
+    # Lowest losses select prices 5 and 11, not the last price or all prices.
+    results = iter([(9.0, 900.0), (1.0, 5.0), (4.0, 11.0)])
 
-    with pytest.raises(TypeError, match="ForwardNeuralNetwork"):
-        solver._eval_model(BackwardNeuralNetwork(config))
+    def controlled_validation(model, paths, increments):
+        observed_batches.append((paths.clone(), increments.clone()))
+        return next(results)
+
+    monkeypatch.setattr(solver, "_validate", controlled_validation)
+
+    price = solver.solve()
+
+    assert price == 8.0
+    assert isinstance(solver.model, solver.nn_model_class)
+    assert [record["step"] for record in solver.validation_history] == [2, 4, 6]
+    assert [record["validation_loss"] for record in solver.validation_history] == [
+        9.0, 1.0, 4.0
+    ]
+    for paths, increments in observed_batches:
+        torch.testing.assert_close(paths, solver._X_valid, rtol=0, atol=0)
+        torch.testing.assert_close(increments, solver._dW_valid, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("solver_class", [
+    BackwardDeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+])
+def test_repeated_solve_resets_validation_history(config, solver_class):
+    solver = solver_class(config)
+    first_price = solver.solve()
+    first_history = [record.copy() for record in solver.validation_history]
+
+    second_price = solver.solve()
+
+    assert second_price == first_price
+    assert solver.validation_history == first_history
+    assert len(solver.validation_history) == 3
+
+
+@pytest.mark.parametrize("changes, message", [
+    ({"validation_interval": 0}, "validation_interval must be positive"),
+    ({"validation_interval": -1}, "validation_interval must be positive"),
+    ({"n_best_checkpoints": 0}, "Requested 0 checkpoints"),
+    ({"n_best_checkpoints": -1}, "Requested -1 checkpoints"),
+    ({"n_best_checkpoints": 4}, "configuration produces 3"),
+    ({"validation_interval": 100}, "configuration produces 0"),
+])
+def test_config_rejects_invalid_checkpoint_settings(config, changes, message):
+    with pytest.raises(ValueError, match=message):
+        replace(config, **changes)
 
 
 @pytest.mark.parametrize("solver_class", [

@@ -7,8 +7,9 @@ if __name__ == "__main__":
     
     cfg = Config(
         d = 1, x0 = 100., strike = 100., r = 0.01, q = 0.03, sigma = 0.2, 
-        time_to_maturity = 1., n_time_steps = 100, batch_size = 1_000, 
-        payoff_function = euro_call_payoff, n_iterations=500, learning_rate = 0.1,
+        time_to_maturity = 1., n_time_steps = 100, batch_size = 5_000, 
+        payoff_function = euro_call_payoff, n_iterations=5_000, validation_interval=100,
+        n_best_checkpoints=10, learning_rate = 0.1,
         random_seed=2026, display_log=True
     )
 
