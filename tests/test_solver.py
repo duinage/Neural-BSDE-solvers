@@ -36,7 +36,7 @@ def config():
 
 def sample(config):
     return sample_paths(
-        x0=config.x0, r=config.r, q=config.q, sigma=config.sigma,
+        d=config.d, x0=config.x0, r=config.r, q=config.q, sigma=config.sigma,
         t2maturity=config.time_to_maturity, n_tsteps=config.n_time_steps,
         batch_size=config.batch_size, random_seed=config.random_seed,
     )
@@ -374,3 +374,51 @@ def test_config_rejects_invalid_checkpoint_settings(config, changes, message):
 def test_solver_rejects_invalid_config_type(solver_class):
     with pytest.raises(TypeError, match="config type"):
         solver_class(None)
+
+
+@pytest.mark.parametrize("solver_class", [
+    BackwardDeepNeuralNetworkSolver, ForwardDeepNeuralNetworkSolver,
+])
+def test_basket_solver(config, solver_class):
+    from dnn.evaluation import evaluate_backward_model
+    from dnn.payoffs import basket_call_payoff
+
+    cfg = replace(config, d=10, payoff_function=basket_call_payoff)
+    solver = solver_class(cfg)
+    result = solver.solve()
+    assert math.isfinite(result.price)
+    assert solver._X_valid.shape == (cfg.batch_size, cfg.n_time_steps + 1, 10)
+    assert solver._dW_valid.shape == (cfg.batch_size, cfg.n_time_steps, 10)
+    assert solver.model(solver._X_valid, solver._dW_valid).shape == (cfg.batch_size, 1)
+    if isinstance(solver.model, BackwardNeuralNetwork):
+        estimate = evaluate_backward_model(solver.model, n_paths=9, seed=7, batch_size=4)
+        assert math.isfinite(estimate.price)
+
+
+def test_two_asset_hedge_and_payoff(config):
+    from dnn.payoffs import basket_call_payoff
+
+    cfg = replace(config, d=2, n_time_steps=1, r=0., payoff_function=basket_call_payoff)
+    paths = torch.tensor([[[100., 100.], [120., 90.]]])
+    dw = torch.tensor([[[1., -0.5]]])
+    for model in (BackwardNeuralNetwork(cfg), ForwardNeuralNetwork(cfg)):
+        with torch.no_grad():
+            model._z0.copy_(torch.tensor([[0.25, 0.1]]))
+        # Basket payoff = 5. Hedge gain = 0.2 * 100 * (0.25 - 0.05) = 4.
+        expected = model.y0 + 4 if isinstance(model, ForwardNeuralNetwork) else torch.tensor([[1.]])
+        torch.testing.assert_close(model(paths, dw), expected)
+    with pytest.raises(ValueError, match="payoff_function"):
+        replace(cfg, payoff_function=euro_call_payoff).terminal_payoff(paths[:, -1, :])
+
+
+def test_basket_monte_carlo_matches_simulated_discounted_payoffs(config):
+    from dnn.monte_carlo import discounted_call_samples
+    from dnn.payoffs import basket_call_payoff
+
+    cfg = replace(config, d=3, payoff_function=basket_call_payoff)
+    paths, increments = sample(cfg)
+    assert not torch.equal(increments[:, :, 0], increments[:, :, 1])
+    expected = basket_call_payoff(paths[:, -1, :], cfg.strike)[:, 0]
+    expected /= (1 + cfg.r * cfg.dt) ** cfg.n_time_steps
+    samples = discounted_call_samples(cfg, n_paths=cfg.batch_size, seed=cfg.random_seed)
+    torch.testing.assert_close(torch.from_numpy(samples).float(), expected, atol=2e-5, rtol=1e-5)

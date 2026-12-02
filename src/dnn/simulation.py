@@ -4,38 +4,23 @@ import numpy as np
  
 def sample_paths(
         x0: float, r: float, q: float, sigma: float, t2maturity: float, 
-        n_tsteps: int, batch_size: int, random_seed: int = 2026
+        n_tsteps: int, batch_size: int, random_seed: int = 2026, *, d: int = 1
     ) -> tuple[torch.Tensor, torch.Tensor]:
+    """Simulate d independent Euler GBMs with common x0, q and sigma.
+
+    States have shape (batch_size, n_tsteps + 1, d) and Brownian
+    increments have shape (batch_size, n_tsteps, d).
     """
-    The function generates forward paths.
-    
-    X - underlying asset with dynamics dX_t = (r-q) X_t dt + sigma X_t dW_t.
-    The following code utilize Euler discretization scheme.
-
-    X.shape   == (batch_size, n_tsteps + 1, 1)
-    dW.shape  == (batch_size, n_tsteps, 1)
-
-    Parameters:
-        x0: initial asset's price
-        r: interesr rate
-        q: dividend rate
-        sigma: volatility
-        t2maturity: time to maturity
-        n_tsteps: number of time steps
-        batch_size: number of Monte Carlo simulation pathes
-
-    Return:
-        X (PyTorch tensor):
-        dW (PyTorch tensor):
-    """
+    if type(d) is not int or d < 1:
+        raise ValueError("d must be a positive integer.")
     rng = np.random.default_rng(seed=random_seed)
     
-    dW = rng.standard_normal(size=(batch_size, n_tsteps, 1))
+    dW = rng.standard_normal(size=(batch_size, n_tsteps, d))
     dt = t2maturity/n_tsteps # or 'h' in literature/references
     sqrt_dt = dt ** 0.5
     dW = sqrt_dt * dW
 
-    X = np.empty(shape=(batch_size, n_tsteps+1, 1))
+    X = np.empty(shape=(batch_size, n_tsteps+1, d))
     X[:,0,:] = x0
 
     for i in range(n_tsteps):

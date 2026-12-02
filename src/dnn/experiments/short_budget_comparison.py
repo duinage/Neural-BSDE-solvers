@@ -46,6 +46,7 @@ def stream_seed(base, replicate, stream):
 
 def paths(config, size, seed):
     return sample_paths(
+        d=config.d,
         x0=config.x0,
         r=config.r,
         q=config.q,

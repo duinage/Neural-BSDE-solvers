@@ -79,7 +79,7 @@ class DeepNeuralNetworkSolver(ABC):
         self._set_valid_tensors()
         for step in range(1, self.cfg.n_iterations+1):
             X, dW = sample_paths(
-                x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
+                d=self.cfg.d, x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
                 t2maturity=self.cfg.time_to_maturity, n_tsteps=self.cfg.n_time_steps,
                 batch_size=self.cfg.batch_size, random_seed=self.cfg.random_seed + step
             )
@@ -129,7 +129,7 @@ class DeepNeuralNetworkSolver(ABC):
 
     def _set_valid_tensors(self) -> None:
         self._X_valid, self._dW_valid = sample_paths(
-            x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
+            d=self.cfg.d, x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
             t2maturity=self.cfg.time_to_maturity, n_tsteps=self.cfg.n_time_steps,
             batch_size=self.cfg.batch_size, 
             random_seed=self.cfg.random_seed + self.cfg.n_iterations + 1
@@ -161,6 +161,5 @@ class ForwardDeepNeuralNetworkSolver(DeepNeuralNetworkSolver):
     nn_model_class = ForwardNeuralNetwork
 
     def loss_fn(self, y: Tensor, X: Tensor) -> Tensor:
-        g = self.cfg.payoff_function
-        payoff = g(X[:,-1,:], self.cfg.strike)
+        payoff = self.cfg.terminal_payoff(X[:, -1, :])
         return ((y - payoff)**2).mean()

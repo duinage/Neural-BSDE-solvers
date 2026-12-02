@@ -4,6 +4,9 @@ from dataclasses import dataclass
 import math
 
 import numpy as np
+import torch
+
+from dnn.payoffs import euro_call_payoff
 
 from dnn.config import Config
 from dnn.evaluation import PriceEstimate
@@ -51,18 +54,22 @@ def discounted_call_samples(config: Config, *, n_paths, seed, exact=False):
         raise ValueError("Need positive path count and nonnegative seed")
     rng = np.random.default_rng(seed)
     if exact:
-        normal = rng.standard_normal(n_paths)
+        normal = rng.standard_normal((n_paths, config.d))
         terminal = config.x0 * np.exp(
             (config.r - config.q - .5 * config.sigma**2) * config.time_to_maturity
             + config.sigma * math.sqrt(config.time_to_maturity) * normal
         )
         discount = math.exp(-config.r * config.time_to_maturity)
     else:
-        increments = rng.standard_normal((n_paths, config.n_time_steps))
+        increments = rng.standard_normal((n_paths, config.n_time_steps, config.d))
         factors = 1. + (config.r - config.q) * config.dt + config.sigma * math.sqrt(config.dt) * increments
         terminal = config.x0 * np.prod(factors, axis=1)
         discount = (1. + config.r * config.dt) ** (-config.n_time_steps)
-    return discount * np.maximum(terminal - config.strike, 0.)
+    if config.d == 1 and config.payoff_function is euro_call_payoff:
+        return discount * np.maximum(terminal[:, 0] - config.strike, 0.)
+    with torch.no_grad():
+        payoff = config.terminal_payoff(torch.from_numpy(terminal))
+    return discount * payoff[:, 0].numpy()
 
 
 def evaluate_plain_mc(config, *, n_paths, seed, batch_size=10000, exact=False):

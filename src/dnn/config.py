@@ -30,10 +30,8 @@ class Config:
 
 
     def __post_init__(self) -> None:
-        if self.d != 1:
-            raise ValueError(
-                f"Only d=1 is currently supported; received d={self.d}."
-            )
+        if type(self.d) is not int or self.d < 1:
+            raise ValueError("d must be a positive integer.")
 
         if self.validation_interval <= 0:
             raise ValueError("validation_interval must be positive.")
@@ -44,6 +42,13 @@ class Config:
                 f"Requested {self.n_best_checkpoints} checkpoints, "
                 f"but the configuration produces {available}."
             )
+
+    def terminal_payoff(self, terminal_assets: Tensor) -> Tensor:
+        """Evaluate one scalar claim per simulated path."""
+        payoff = self.payoff_function(terminal_assets, self.strike)
+        if payoff.shape != (terminal_assets.shape[0], 1):
+            raise ValueError("payoff_function must return shape (batch_size, 1).")
+        return payoff
 
     @property
     def dt(self) -> float:

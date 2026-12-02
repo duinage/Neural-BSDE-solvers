@@ -1,7 +1,7 @@
 # Neural BSDE solvers
 
 PyTorch implementations of Deep BSDE (forward DNN) and backward DNN for
-one-dimensional European call pricing. Five experiments compare accuracy,
+European option pricing with one or more underlying assets. The five single-asset experiments compare accuracy,
 training stability and computational cost against Black–Scholes and Monte Carlo.
 
 ## Setup
@@ -34,6 +34,28 @@ Each study runs in a separate process to isolate random and Torch runtime settin
 The `all` command excludes the introductory demo and stops if a study fails.
 It saves a `manifest.json` recording commands, output directories and completion status.
 Use a new output directory for each run; existing results are never overwritten.
+
+## Price a multi-asset option
+
+Set `d` to the number of assets. Each asset has an independent Brownian
+motion and shares the same initial price, dividend yield and volatility.
+This example prices one call on the equally weighted arithmetic basket.
+
+```python
+from dnn.config import Config
+from dnn.payoffs import basket_call_payoff
+from dnn.solver import BackwardDeepNeuralNetworkSolver, ForwardDeepNeuralNetworkSolver
+
+cfg = Config(d=10, x0=100., strike=100., time_to_maturity=1.,
+             r=0.01, q=0.03, sigma=0.2, n_time_steps=20, batch_size=128,
+             payoff_function=basket_call_payoff)
+for solver in (BackwardDeepNeuralNetworkSolver, ForwardDeepNeuralNetworkSolver):
+    print(solver(cfg).solve().price)
+```
+
+A custom payoff takes terminal prices of shape `(batch_size, d)` and returns
+one value per path of shape `(batch_size, 1)`. Both solvers use the existing
+linear pricing driver. For a basket benchmark, use `dnn.monte_carlo.evaluate_plain_mc`.
 
 ## Run one experiment
 

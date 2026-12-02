@@ -38,6 +38,7 @@ class TimedValidation(DeepNeuralNetworkSolver):
         started = perf_counter()
         cfg = self.cfg
         self._X_valid, self._dW_valid = sample_paths(
+            d=cfg.d,
             x0=cfg.x0,
             r=cfg.r,
             q=cfg.q,
