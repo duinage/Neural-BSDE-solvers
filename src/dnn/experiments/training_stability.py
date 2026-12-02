@@ -15,25 +15,30 @@ from dnn.config import Config
 from dnn.experiments.common import create_output_dir, save_csv, save_json
 from dnn.experiments.plots.training_stability import plot_histories
 from dnn.experiments.reports.training_stability import summarise
+from dnn.nn import NeuralNetwork
 from dnn.payoffs import euro_call_payoff
 from dnn.simulation import sample_paths
-from dnn.solver import BackwardDeepNeuralNetworkSolver, ForwardDeepNeuralNetworkSolver
+from dnn.solver import (
+    BackwardDeepNeuralNetworkSolver,
+    DeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+)
 
 
-class StabilityMonitoring:
+class StabilityMonitoring(DeepNeuralNetworkSolver):
     """Add finite-value checks and a configurable validation sample to a solver."""
 
-    def __init__(self, config, *, validation_paths):
+    def __init__(self, config: Config, *, validation_paths: int) -> None:
         super().__init__(config)
         self.validation_paths = validation_paths
 
-    def loss_fn(self, y, X):
-        loss = super().loss_fn(y, X)
+    @staticmethod
+    def _check_loss(loss: torch.Tensor) -> torch.Tensor:
         if not torch.isfinite(loss).item():
             raise FloatingPointError("Non-finite training or validation objective")
         return loss
 
-    def _set_valid_tensors(self):
+    def _set_valid_tensors(self) -> None:
         cfg = self.cfg
         self._X_valid, self._dW_valid = sample_paths(
             x0=cfg.x0,
@@ -46,7 +51,9 @@ class StabilityMonitoring:
             random_seed=cfg.random_seed + cfg.n_iterations + 1,
         )
 
-    def _validate(self, model, X, dW):
+    def _validate(
+        self, model: NeuralNetwork, X: torch.Tensor, dW: torch.Tensor
+    ) -> tuple[float, float]:
         loss, price = super()._validate(model, X, dW)
         if not math.isfinite(price):
             raise FloatingPointError("Non-finite validation price")
@@ -54,11 +61,13 @@ class StabilityMonitoring:
 
 
 class MonitoredBackwardSolver(StabilityMonitoring, BackwardDeepNeuralNetworkSolver):
-    pass
+    def loss_fn(self, y: torch.Tensor, X: torch.Tensor) -> torch.Tensor:
+        return self._check_loss(super().loss_fn(y, X))
 
 
 class MonitoredForwardSolver(StabilityMonitoring, ForwardDeepNeuralNetworkSolver):
-    pass
+    def loss_fn(self, y: torch.Tensor, X: torch.Tensor) -> torch.Tensor:
+        return self._check_loss(super().loss_fn(y, X))
 
 
 def checkpoint_metrics(record, *, method, reference, validation_paths):

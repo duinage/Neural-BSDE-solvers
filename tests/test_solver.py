@@ -103,11 +103,18 @@ def test_loss_reaches_all_subnetworks_and_initial_parameters(config, solver_clas
     for parameter in model.parameters():
         assert parameter.grad is not None
         assert torch.isfinite(parameter.grad).all()
-    assert model._z0.grad.abs().sum().item() > 0
+    z0_grad = model._z0.grad
+    assert z0_grad is not None and z0_grad.abs().sum().item() > 0
     if isinstance(model, ForwardNeuralNetwork):
-        assert model.y0.grad.abs().sum().item() > 0
+        y0_grad = model.y0.grad
+        assert y0_grad is not None and y0_grad.abs().sum().item() > 0
     for subnet in model._sub_nets:
-        assert sum(p.grad.abs().sum().item() for p in subnet.parameters()) > 0
+        gradient_magnitude = 0.0
+        for parameter in subnet.parameters():
+            gradient = parameter.grad
+            assert gradient is not None
+            gradient_magnitude += gradient.abs().sum().item()
+        assert gradient_magnitude > 0
 
 
 @pytest.mark.parametrize("solver_class", [

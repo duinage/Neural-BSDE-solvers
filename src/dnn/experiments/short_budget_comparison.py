@@ -257,7 +257,7 @@ def model_diagnostics(model, method, *, n_paths, batch_size, seed, initial_seed)
             X, dW = paths(cfg, size, seed + batch)
             values = model(X, dW)
             payoff = cfg.payoff_function(X[:, -1, :], cfg.strike)
-            if method == "backward":
+            if initial_model is not None:
                 final.update(values.numpy())
                 initial.update(initial_model(X, dW).numpy())
                 plain.update(
@@ -603,7 +603,7 @@ def run(args) -> Path:
         f"{len(jobs) * len(METHODS)} requests; sum of nominal caps {args.seeds * len(METHODS) * sum(args.budgets_seconds) / 3600:.2f} hours, plus calibration/diagnostics/I/O.",
         flush=True,
     )
-    rows, diagnostics = [], []
+    rows, diagnostics, summary = [], [], []
     for block, (replicate, budget) in enumerate(jobs):
         rotation = block % len(METHODS)
         methods = METHODS[rotation:] + METHODS[:rotation]

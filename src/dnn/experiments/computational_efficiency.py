@@ -16,20 +16,25 @@ from dnn.evaluation import evaluate_backward_model
 from dnn.experiments.common import create_output_dir, save_json, source_hashes
 from dnn.experiments.plots.computational_efficiency import plot_results
 from dnn.experiments.reports.computational_efficiency import save_tables
+from dnn.nn import NeuralNetwork
 from dnn.payoffs import euro_call_payoff
 from dnn.simulation import sample_paths
-from dnn.solver import BackwardDeepNeuralNetworkSolver, ForwardDeepNeuralNetworkSolver
+from dnn.solver import (
+    BackwardDeepNeuralNetworkSolver,
+    DeepNeuralNetworkSolver,
+    ForwardDeepNeuralNetworkSolver,
+)
 
 
-class TimedValidation:
+class TimedValidation(DeepNeuralNetworkSolver):
     """Time validation and fix its seed across training budgets."""
 
-    def __init__(self, config, *, validation_seed):
+    def __init__(self, config: Config, *, validation_seed: int) -> None:
         super().__init__(config)
         self.validation_seed = validation_seed
         self.validation_seconds = 0.0
 
-    def _set_valid_tensors(self):
+    def _set_valid_tensors(self) -> None:
         started = perf_counter()
         cfg = self.cfg
         self._X_valid, self._dW_valid = sample_paths(
@@ -44,7 +49,9 @@ class TimedValidation:
         )
         self.validation_seconds = perf_counter() - started
 
-    def _validate(self, model, X, dW):
+    def _validate(
+        self, model: NeuralNetwork, X: torch.Tensor, dW: torch.Tensor
+    ) -> tuple[float, float]:
         started = perf_counter()
         try:
             loss, price = super()._validate(model, X, dW)
@@ -102,7 +109,8 @@ def price_once(model, method, *, paths, seed, batch_size, forward_reads):
         elapsed = perf_counter() - started
     else:
         with torch.no_grad():
-            for _ in range(forward_reads):
+            price = model.y0.item()
+            for _ in range(1, forward_reads):
                 price = model.y0.item()
         elapsed = (perf_counter() - started) / forward_reads
         result = {
@@ -259,6 +267,7 @@ def run_one(
         "pricing": [],
     }
     started = perf_counter()
+    result = None
     try:
         result = solver.solve(reference_price=reference)
         row["training_seconds"] = result.elapsed_seconds
@@ -272,7 +281,7 @@ def run_one(
     row["training_excluding_validation_seconds"] = (
         row["training_seconds"] - solver.validation_seconds
     )
-    if row["status"] == "completed":
+    if result is not None:
         model = solver.model
         model.eval()
         row["parameter_count"] = sum(p.numel() for p in model.parameters())
@@ -387,7 +396,7 @@ def run(args) -> Path:
     np.random.default_rng(args.base_seed).shuffle(jobs)
     save_protocol(args, cfg, reference, output_dir, jobs)
     warm_up(cfg, args)
-    runs = []
+    runs, summary = [], []
     for block, (replicate, budget) in enumerate(jobs):
         seed, validation_seed, test_seeds = seed_layout(
             args.base_seed,

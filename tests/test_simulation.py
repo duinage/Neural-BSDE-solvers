@@ -39,12 +39,15 @@ def test_sample_paths_match_returned_brownian_increments():
 
 
 def test_brownian_increments_scale_with_square_root_of_time():
-    parameters = dict(
-        x0=100.0, r=0.03, q=0.02, sigma=0.2,
-        n_tsteps=8, batch_size=5, random_seed=42,
-    )
-    _, short_increments = sample_paths(t2maturity=0.25, **parameters)
-    _, long_increments = sample_paths(t2maturity=1.0, **parameters)
+    def increments_at(maturity: float) -> torch.Tensor:
+        _, increments = sample_paths(
+            x0=100.0, r=0.03, q=0.02, sigma=0.2, t2maturity=maturity,
+            n_tsteps=8, batch_size=5, random_seed=42,
+        )
+        return increments
+
+    short_increments = increments_at(0.25)
+    long_increments = increments_at(1.0)
 
     # Identical Gaussian draws and four times the dt imply twice the increments.
     torch.testing.assert_close(long_increments, 2.0 * short_increments)
