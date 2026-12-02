@@ -35,7 +35,7 @@ EXPERIMENTS = (
     ),
 )
 THESIS_EXPERIMENTS = EXPERIMENTS[1:]
-EXPERIMENTS += (Experiment("table8", "table8", "European baskets from Liang, Xu and Li"),)
+EXPERIMENTS += (Experiment("basket-comparison", "basket_comparison", "Compare forward DNN, backward DNN and MC on European baskets"),)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 

@@ -6,6 +6,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from dnn.experiments.plots.bands import plot_iqr
+
 COLORS = {"backward": "#000000", "forward": "#FF4800"}
 
 
@@ -78,7 +80,7 @@ def plot_results(summary, runs, targets, output_dir):
                 [np.quantile(v, [0.25, 0.5, 0.75]) for v in values]
             ).T
             ax.plot(budgets, med, "o-", color=color, label=method.capitalize())
-            ax.fill_between(budgets, low, high, color=color, alpha=0.15)
+            plot_iqr(ax, budgets, low, high, color=color)
     for ax, title in zip(
         axes,
         (

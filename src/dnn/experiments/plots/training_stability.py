@@ -6,6 +6,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from dnn.experiments.plots.bands import plot_iqr
+
 
 def plot_histories(runs, histories, rates, output_dir, target_pct):
     """Separate objective panels by solver; rates have their own columns."""
@@ -69,13 +71,12 @@ def plot_histories(runs, histories, rates, output_dir, target_pct):
                             label=f"{label} median",
                         )
                         if style == "-":
-                            ax.fill_between(
-                                steps,
+                            plot_iqr(
+                                ax, steps,
                                 low,
                                 high,
                                 color=color,
-                                alpha=0.15,
-                                label="25–75% across seeds",
+                                label="25-75% across seeds",
                             )
                 if kind == "loss":
                     ax.set_yscale("symlog", linthresh=1e-6)

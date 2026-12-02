@@ -6,6 +6,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+from dnn.experiments.plots.bands import plot_iqr
+
 STYLES = {
     "backward": ("#000000", "-", "o", "Backward DNN"),
     "forward": ("#FF4800", "-", "s", "Forward DNN"),
@@ -102,7 +104,7 @@ def plot_results(summary, diagnostics, args, output):
                 med.append(q[1])
                 high.append(q[2])
         axes[1].plot(x, med, color=color, linestyle=line, marker="o", label=label)
-        axes[1].fill_between(x, low, high, color=color, alpha=0.15)
+        plot_iqr(axes[1], x, low, high, color=color, linestyle=line)
     axes[1].axhline(1.0, color=".5", linestyle=":")
     axes[1].set_yscale("log")
     axes[1].set_ylabel("Path variance ratio (median and IQR)")
