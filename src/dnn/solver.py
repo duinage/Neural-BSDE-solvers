@@ -79,6 +79,7 @@ class DeepNeuralNetworkSolver(ABC):
         self._set_valid_tensors()
         for step in range(1, self.cfg.n_iterations+1):
             X, dW = sample_paths(
+                correlation=self.cfg.correlation,
                 d=self.cfg.d, x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
                 t2maturity=self.cfg.time_to_maturity, n_tsteps=self.cfg.n_time_steps,
                 batch_size=self.cfg.batch_size, random_seed=self.cfg.random_seed + step
@@ -129,6 +130,7 @@ class DeepNeuralNetworkSolver(ABC):
 
     def _set_valid_tensors(self) -> None:
         self._X_valid, self._dW_valid = sample_paths(
+            correlation=self.cfg.correlation,
             d=self.cfg.d, x0=self.cfg.x0, r=self.cfg.r, q=self.cfg.q, sigma=self.cfg.sigma,
             t2maturity=self.cfg.time_to_maturity, n_tsteps=self.cfg.n_time_steps,
             batch_size=self.cfg.batch_size, 

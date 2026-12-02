@@ -5,16 +5,18 @@ from collections.abc import Callable
 
 from torch import Tensor
 
+from dnn.market import AssetParameter, asset_parameter, validate_correlation
+
 
 @dataclass
 class Config:
     d: int
-    x0: float
+    x0: AssetParameter
     strike: float
     time_to_maturity: float
     r: float
-    q: float
-    sigma: float
+    q: AssetParameter
+    sigma: AssetParameter
     n_time_steps: int
     batch_size: int
     payoff_function: Callable[[Tensor, float], Tensor]
@@ -29,9 +31,13 @@ class Config:
     z0_init_range: tuple[float, float] = (0.0, 1.0)
 
 
+    correlation: float = 0.0
+
     def __post_init__(self) -> None:
-        if type(self.d) is not int or self.d < 1:
-            raise ValueError("d must be a positive integer.")
+        validate_correlation(self.d, self.correlation)
+        self.x0 = asset_parameter(self.x0, self.d, "x0")
+        self.q = asset_parameter(self.q, self.d, "q")
+        self.sigma = asset_parameter(self.sigma, self.d, "sigma")
 
         if self.validation_interval <= 0:
             raise ValueError("validation_interval must be positive.")

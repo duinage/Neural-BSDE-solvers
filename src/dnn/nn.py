@@ -14,6 +14,8 @@ class NeuralNetwork(nn.Module):
         super().__init__(*args, **kwargs)
 
         self.cfg = config
+        self.volatility: torch.Tensor
+        self.register_buffer("volatility", torch.tensor(config.sigma, dtype=torch.float32), persistent=False)
         self._sub_nets = nn.ModuleList(
             [MLP(config.d) for _ in range(config.n_time_steps - 1)]
         )
@@ -28,7 +30,7 @@ class NeuralNetwork(nn.Module):
 
     def _hedge_increment(self, i: int, x: torch.Tensor, dw: torch.Tensor) -> torch.Tensor:
         delta = self._z0.expand_as(x) if i == 0 else self._sub_nets[i - 1](x)
-        return (self.cfg.sigma * x * delta * dw).sum(dim=-1, keepdim=True)
+        return (self.volatility * x * delta * dw).sum(dim=-1, keepdim=True)
 
     def forward(self, X: torch.Tensor, dW: torch.Tensor) -> torch.Tensor:
         raise NotImplementedError

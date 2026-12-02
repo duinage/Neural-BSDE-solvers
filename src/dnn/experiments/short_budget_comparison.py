@@ -15,10 +15,9 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from dnn.black_scholes import black_scholes_call
 from dnn.config import Config
 from dnn.evaluation import evaluate_backward_model
-from dnn.experiments.common import create_output_dir, save_csv, save_json, source_hashes
+from dnn.experiments.common import create_output_dir, reference_price, save_csv, save_json, source_hashes
 from dnn.experiments.plots.short_budget_comparison import plot_results
 from dnn.experiments.reports.short_budget_comparison import save_tables
 from dnn.monte_carlo import Moments, evaluate_plain_mc
@@ -46,6 +45,7 @@ def stream_seed(base, replicate, stream):
 
 def paths(config, size, seed):
     return sample_paths(
+        correlation=config.correlation,
         d=config.d,
         x0=config.x0,
         r=config.r,
@@ -573,14 +573,7 @@ def run(args) -> Path:
     torch.use_deterministic_algorithms(True)
     output = create_output_dir("short_budget_", args.output_dir, smoke=args.smoke)
     cfg = build_config(args)
-    reference = black_scholes_call(
-        x0=cfg.x0,
-        strike=cfg.strike,
-        r=cfg.r,
-        q=cfg.q,
-        sigma=cfg.sigma,
-        maturity=cfg.time_to_maturity,
-    )
+    reference = reference_price(cfg)
     print(
         "Warming up and calibrating fixed workloads (excluded from request times)...",
         flush=True,

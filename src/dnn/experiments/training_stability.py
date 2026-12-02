@@ -10,9 +10,8 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from dnn.black_scholes import black_scholes_call
 from dnn.config import Config
-from dnn.experiments.common import create_output_dir, save_csv, save_json
+from dnn.experiments.common import create_output_dir, reference_price, save_csv, save_json
 from dnn.experiments.plots.training_stability import plot_histories
 from dnn.experiments.reports.training_stability import summarise
 from dnn.nn import NeuralNetwork
@@ -41,6 +40,7 @@ class StabilityMonitoring(DeepNeuralNetworkSolver):
     def _set_valid_tensors(self) -> None:
         cfg = self.cfg
         self._X_valid, self._dW_valid = sample_paths(
+            correlation=cfg.correlation,
             d=cfg.d,
             x0=cfg.x0,
             r=cfg.r,
@@ -280,14 +280,7 @@ def run(args) -> Path:
         "training_stability_", args.output_dir, smoke=args.smoke
     )
     cfg = build_config(args)
-    reference = black_scholes_call(
-        x0=cfg.x0,
-        strike=cfg.strike,
-        r=cfg.r,
-        q=cfg.q,
-        sigma=cfg.sigma,
-        maturity=cfg.time_to_maturity,
-    )
+    reference = reference_price(cfg)
     seeds = [args.base_seed + i * (args.iterations + 2) for i in range(args.seeds)]
     save_protocol(args, cfg, reference, output_dir, seeds)
     runs, histories, all_checkpoints = [], {}, []

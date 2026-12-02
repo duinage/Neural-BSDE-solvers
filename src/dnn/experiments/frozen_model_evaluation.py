@@ -8,10 +8,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from dnn.black_scholes import black_scholes_call
 from dnn.config import Config
 from dnn.evaluation import evaluate_backward_model
-from dnn.experiments.common import create_output_dir, save_csv, save_json
+from dnn.experiments.common import create_output_dir, reference_price, save_csv, save_json
 from dnn.experiments.plots.frozen_model_evaluation import plot_results
 from dnn.nn import BackwardNeuralNetwork
 from dnn.payoffs import euro_call_payoff
@@ -157,14 +156,7 @@ def run(args) -> Path:
     """Train/load once, freeze weights, then vary only evaluation samples."""
     torch.set_num_threads(1)
     config, saved = prepare_config(args)
-    reference = black_scholes_call(
-        x0=config.x0,
-        strike=config.strike,
-        r=config.r,
-        q=config.q,
-        sigma=config.sigma,
-        maturity=config.time_to_maturity,
-    )
+    reference = reference_price(config)
     output_dir = create_output_dir(
         "frozen_evaluation_", args.output_dir, smoke=args.smoke
     )

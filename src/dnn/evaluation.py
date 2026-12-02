@@ -40,6 +40,7 @@ def evaluate_backward_model(model, *, n_paths, seed, batch_size=5000):
             while count < n_paths:
                 size = min(batch_size, n_paths - count)
                 X, dW = sample_paths(
+                    correlation=cfg.correlation,
                     d=cfg.d, x0=cfg.x0, r=cfg.r, q=cfg.q, sigma=cfg.sigma,
                     t2maturity=cfg.time_to_maturity, n_tsteps=cfg.n_time_steps,
                     batch_size=size, random_seed=next_seed,

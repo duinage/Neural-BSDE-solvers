@@ -35,6 +35,7 @@ EXPERIMENTS = (
     ),
 )
 THESIS_EXPERIMENTS = EXPERIMENTS[1:]
+EXPERIMENTS += (Experiment("table8", "table8", "European baskets from Liang, Xu and Li"),)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 

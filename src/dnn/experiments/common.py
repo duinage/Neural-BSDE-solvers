@@ -80,12 +80,17 @@ def comparison_config(*, smoke: bool = False, display_log: bool = False) -> Conf
 
 def reference_price(config: Config) -> float:
     """Continuous-time Black--Scholes benchmark for this configuration."""
+    if config.d != 1:
+        raise ValueError("The Black-Scholes call reference requires a single stock.")
+    def scalar(value):
+        return value[0] if isinstance(value, (tuple, list)) else value
+
     return black_scholes_call(
-        x0=config.x0,
+        x0=scalar(config.x0),
         strike=config.strike,
         r=config.r,
-        q=config.q,
-        sigma=config.sigma,
+        q=scalar(config.q),
+        sigma=scalar(config.sigma),
         maturity=config.time_to_maturity,
     )
 

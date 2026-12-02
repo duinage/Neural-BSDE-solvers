@@ -8,6 +8,7 @@ import torch
 
 from dnn.payoffs import euro_call_payoff
 
+from dnn.market import correlated_normals
 from dnn.config import Config
 from dnn.evaluation import PriceEstimate
 
@@ -53,17 +54,18 @@ def discounted_call_samples(config: Config, *, n_paths, seed, exact=False):
     if n_paths < 1 or seed < 0:
         raise ValueError("Need positive path count and nonnegative seed")
     rng = np.random.default_rng(seed)
+    spot, yields, vol = map(np.asarray, (config.x0, config.q, config.sigma))
     if exact:
-        normal = rng.standard_normal((n_paths, config.d))
-        terminal = config.x0 * np.exp(
-            (config.r - config.q - .5 * config.sigma**2) * config.time_to_maturity
-            + config.sigma * math.sqrt(config.time_to_maturity) * normal
+        normal = correlated_normals(rng, (n_paths, config.d), config.correlation)
+        terminal = spot * np.exp(
+            (config.r - yields - .5 * vol**2) * config.time_to_maturity
+            + vol * math.sqrt(config.time_to_maturity) * normal
         )
         discount = math.exp(-config.r * config.time_to_maturity)
     else:
-        increments = rng.standard_normal((n_paths, config.n_time_steps, config.d))
-        factors = 1. + (config.r - config.q) * config.dt + config.sigma * math.sqrt(config.dt) * increments
-        terminal = config.x0 * np.prod(factors, axis=1)
+        increments = correlated_normals(rng, (n_paths, config.n_time_steps, config.d), config.correlation)
+        factors = 1. + (config.r - yields) * config.dt + vol * math.sqrt(config.dt) * increments
+        terminal = spot * np.prod(factors, axis=1)
         discount = (1. + config.r * config.dt) ** (-config.n_time_steps)
     if config.d == 1 and config.payoff_function is euro_call_payoff:
         return discount * np.maximum(terminal[:, 0] - config.strike, 0.)

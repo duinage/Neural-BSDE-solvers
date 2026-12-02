@@ -10,10 +10,9 @@ from time import perf_counter
 import numpy as np
 import torch
 
-from dnn.black_scholes import black_scholes_call
 from dnn.config import Config
 from dnn.evaluation import evaluate_backward_model
-from dnn.experiments.common import create_output_dir, save_json, source_hashes
+from dnn.experiments.common import create_output_dir, reference_price, save_json, source_hashes
 from dnn.experiments.plots.computational_efficiency import plot_results
 from dnn.experiments.reports.computational_efficiency import save_tables
 from dnn.nn import NeuralNetwork
@@ -38,6 +37,7 @@ class TimedValidation(DeepNeuralNetworkSolver):
         started = perf_counter()
         cfg = self.cfg
         self._X_valid, self._dW_valid = sample_paths(
+            correlation=cfg.correlation,
             d=cfg.d,
             x0=cfg.x0,
             r=cfg.r,
@@ -384,14 +384,7 @@ def run(args) -> Path:
         "computational_efficiency_", args.output_dir, smoke=args.smoke
     )
     cfg = build_config(args)
-    reference = black_scholes_call(
-        x0=cfg.x0,
-        strike=cfg.strike,
-        r=cfg.r,
-        q=cfg.q,
-        sigma=cfg.sigma,
-        maturity=cfg.time_to_maturity,
-    )
+    reference = reference_price(cfg)
     # Randomise paired blocks; keep solver ordering counterbalanced within them.
     jobs = [(rep, budget) for rep in range(args.seeds) for budget in args.budgets]
     np.random.default_rng(args.base_seed).shuffle(jobs)
