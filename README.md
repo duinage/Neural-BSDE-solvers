@@ -1,42 +1,118 @@
 # Neural BSDE solvers
 
-PyTorch implementations of Deep BSDE (forward DNN) and backward DNN solvers for
-one-dimensional European call pricing. Experiments compare both solvers
-against the analytical Black–Scholes price, including variation across random seeds.
+PyTorch implementations of Deep BSDE (forward DNN) and backward DNN for
+one-dimensional European call pricing. Five experiments compare accuracy,
+training stability and computational cost against Black–Scholes and Monte Carlo.
 
 ## Setup
 
-Requires Python 3.12+ and Poetry. Run from the project directory:
+Requires Python 3.12+ and Poetry. From this project directory:
 
 ```bash
 poetry install --with dev
+poetry run python src/main.py --help
 ```
 
-## Main modules
+Keep `poetry.lock` to use the recorded dependency versions.
 
-Under `src/dnn/`:
-
-- `config.py`: model and training settings.
-- `simulation.py`, `payoffs.py`: asset paths and terminal payoffs.
-- `nn.py`, `solver.py`: neural networks, training and price estimation.
-- `black_scholes.py`: analytical reference price.
-- `result.py`: results, validation history and JSON output.
-
-## Usage
+## Start here
 
 ```bash
-# Compare both solvers for one configuration.
-poetry run python experiments/european_comparison.py
+# Check the installation with a small two-solver example.
+poetry run python src/main.py demo --smoke
 
-# Compare prices across 20 random seeds.
-poetry run python experiments/rndm_seeds_comparison.py
+# Check all five experiment pipelines with small workloads.
+poetry run python src/main.py all --smoke
 
-# Run tests.
+# Run all five studies with the thesis settings (can take hours).
+poetry run python src/main.py all --output-dir results/thesis_run
+```
+
+`--smoke` checks execution only; its results are not comparable to the thesis.
+With no arguments, the launcher displays help. It never starts training implicitly.
+Each study runs in a separate process to isolate random and Torch runtime settings.
+The `all` command excludes the introductory demo and stops if a study fails.
+It saves a `manifest.json` recording commands, output directories and completion status.
+Use a new output directory for each run; existing results are never overwritten.
+
+## Run one experiment
+
+| Command | Thesis section | Default experiment |
+| --- | --- | --- |
+| `seeds` | 4.2.1 | 20 paired seeds, 5,000 updates, learning rate 0.1; average ten selected checkpoints |
+| `frozen` | 4.2.2 | Train once; 20 fresh evaluations at 5,000, 50,000 and 200,000 paths |
+| `stability` | 4.2.3 | Five seeds at each of four learning rates; final validation prices |
+| `efficiency` | 4.2.4 | Five seeds at 500, 1,000, 2,500 and 5,000 updates; independent final pricing |
+| `short-budget` | 4.2.5 | Four methods, six time caps and 20 replicates; separate variance diagnostics |
+
+```bash
+poetry run python src/main.py seeds
+poetry run python src/main.py frozen
+poetry run python src/main.py stability
+poetry run python src/main.py efficiency
+poetry run python src/main.py short-budget
+
+# Inspect or override a study's settings.
+poetry run python src/main.py efficiency --help
+poetry run python src/main.py efficiency --seeds 2 --budgets 500 1000
+```
+
+Overrides change the experimental protocol. The defaults retain the original
+market parameters, architectures, seeds, training order and pricing rules.
+The existing commands also work, for example:
+`poetry run python experiments/training_stability.py --smoke`.
+
+To repeat fixed-model evaluations without retraining, supply matching files
+from an earlier frozen experiment:
+
+```bash
+poetry run python src/main.py frozen \
+  --result results/previous_run/training_result.json \
+  --weights results/previous_run/backward_final.pt
+```
+
+## Results and reproducibility
+
+By default, each study writes to a new timestamped folder under `results/`.
+The suite places the studies in named subfolders of its output directory.
+
+- **Seeds/demo:** per-solver result JSON; the seed study also saves a comparison plot.
+- **Frozen:** individual estimates in `evaluations.csv`, `summary.json`, protocol,
+  final weights and plots.
+- **Stability:** `runs.csv`, `checkpoints.csv`, summaries, protocol, per-run weights and plots.
+- **Efficiency:** `runs.csv`, `pricing.csv`, `target_budgets.csv`, summaries,
+  protocol, per-run weights and plots. Use the independent pricing outputs for
+  the thesis comparison, not the selected-checkpoint price in `training_result.json`.
+- **Short budget:** calibration, workloads, requests, diagnostics, summaries and plots.
+
+Fixed seeds reproduce the numerical procedure. Exact floating-point results can
+still depend on library versions, hardware and thread settings. Measured times
+are not reproducible constants. The short-budget experiment recalibrates work
+from local timings, so update counts, MC path counts, prices and deadline outcomes
+can differ on a rerun. Its reported time caps are not hard process timeouts.
+For the original thesis numbers, retain the original saved outputs and protocols.
+`results/` is Git-ignored; archive those files separately.
+
+## Code organisation
+
+- `src/main.py`: command-line launcher.
+- `src/dnn/experiments/`: one workflow per study. Read `run()` for the procedure,
+  `parse_args()` for settings, then the named helpers for individual steps.
+- `src/dnn/experiments/common.py`: shared output handling and demo/seed configuration.
+- `src/dnn/experiments/reports/`: summary statistics and table exports.
+- `src/dnn/experiments/plots/`: plot generation, separate from numerical work.
+- `experiments/`: small entry points retaining the original script commands.
+- `src/dnn/`: solvers, networks, simulation, payoffs, evaluation and MC baselines.
+
+## Verification
+
+```bash
 poetry run pytest
 ```
 
-Edit `Config(...)` in the experiment scripts to change settings.
-Outputs are saved in timestamped folders under `results/`.
+Regression tests compare small numerical runs against outputs captured before
+the refactor. Short-budget tests use fixed workloads to separate numerical changes
+from timing calibration. Timings are excluded from numerical comparisons.
 
 ## License
 
